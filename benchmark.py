@@ -6,7 +6,26 @@ from time import perf_counter
 from timeit import repeat
 
 from catalog import load_tracks
-from search import NameIndex, scan_prefix
+from search import MAX_SUGGESTIONS, NameIndex, name_key, scan_prefix
+
+
+def scan_fuzzy(keys, query, max_distance):
+    """Compare whole names individually, skipping impossible lengths."""
+    matches = []
+    initial = list(range(len(query) + 1))
+    for key in keys:
+        if abs(len(key) - len(query)) > max_distance:
+            continue
+        row = initial
+        for depth, character in enumerate(key, start=1):
+            previous = row
+            row = [depth]
+            for column, target in enumerate(query, start=1):
+                row.append(min(row[-1] + 1, previous[column] + 1,
+                               previous[column - 1] + (character != target)))
+        if row[-1] <= max_distance:
+            matches.append((row[-1], key))
+    return tuple(sorted(matches)[:MAX_SUGGESTIONS])
 
 
 def main():
@@ -31,6 +50,25 @@ def main():
             counts.append(median(repeat(search, number=iterations, repeat=5)) / iterations)
         print(f"{query!r:20} {len(expected):2} results  "
               f"trie {counts[0] * 1e6:9.2f} μs  scan {counts[1] * 1e6:9.2f} μs")
+
+    query = "zzzzzzzzzz"
+    distance = 2
+    for size in (10_000, len(index.keys)):
+        subset = index.keys[:size]
+        if size < len(index.keys):
+            subset_keys = set(subset)
+            sample = {track_id: track for track_id, track in tracks.items()
+                      if name_key(track.title) in subset_keys}
+            sample_index = NameIndex(sample, "title")
+        else:
+            sample_index = index
+        scan = lambda: scan_fuzzy(subset, query, distance)
+        trie = lambda: sample_index.fuzzy(query, distance)
+        if trie() != scan():
+            raise RuntimeError("Fuzzy result mismatch.")
+        trie_ms = median(repeat(trie, number=1, repeat=5)) * 1000
+        scan_ms = median(repeat(scan, number=1, repeat=5)) * 1000
+        print(f"Fuzzy {size:,} names: trie {trie_ms:.2f} ms; scan {scan_ms:.2f} ms")
 
 
 if __name__ == "__main__":

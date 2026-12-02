@@ -18,7 +18,7 @@ The app uses one trie each for title and artist names. Every non-root node store
 | --- | --- | --- |
 | Build | Sort N track IDs and U unique names per field, then traverse S characters once | Same ID and name sorting, without trie construction |
 | Autocomplete | O(q + k) expected, with k ≤ 10 | O(Uq + k) worst case, stopping once k reaches ten |
-| Fuzzy search | O(Vq + M log M), where V is the number of trie nodes visited and M the number of matches | O(Sq + M log M) for edit distance against every name |
+| Fuzzy search | O(Vq + M log M), where V is the number of trie nodes visited and M the number of matches | O(U + Sq + M log M) worst case after checking each name’s length |
 | Track ID access | Expected O(1) using the ID dictionary | Same dictionary and bound |
 
 N is the number of retained track records, U the number of distinct normalized keys in one field, S the total characters in those keys, q the normalized query length, and k the number of suggestions displayed. Sorting the IDs takes O(N log N). Sorting U names takes O(U log U) comparisons, each potentially linear in the longest key. Bounds treat dictionary operations as expected O(1) and exclude the common normalization step. Tie-break comparisons during fuzzy sorting can also inspect multiple characters. The trie adds O(S) nodes and up to ten key references per node. Fuzzy traversal computes one Levenshtein row per visited node and prunes a branch when the entire row exceeds the threshold. Its worst case may visit the entire trie.
@@ -30,6 +30,15 @@ N is the number of retained track records, U the number of distinct normalized k
 | `a` | 10 | 0.33 μs | 93.35 μs |
 | `zebra` | 3 | 0.46 μs | 3,375.39 μs |
 | `zzzzzz-no-match` | 0 | 0.42 μs | 3,809.90 μs |
+
+The benchmark also runs the same fuzzy query (`zzzzzzzzzz`, at most two edits) against two catalog sizes. The baseline skips names whose length makes a match impossible and calculates edit distance independently for other names. Both implementations returned the same results at each size.
+
+| Distinct title keys | Trie fuzzy search | Length-filtered scan |
+| --- | ---: | ---: |
+| 10,000 | 3.97 ms | 30.01 ms |
+| 93,493 | 18.51 ms | 322.45 ms |
+
+For this query the naive fuzzy scan took over 0.3 seconds at full scale, while the trie reused distance rows across shared prefixes and completed in under 20 ms. These measurements describe that query and catalog; broad queries may need more work.
 
 The test suite independently checks that prefix lookups do not enumerate the full catalog and compares fuzzy results with full-matrix Levenshtein calculations. The timing gain applies after the index is built; a single query may not justify the build cost.
 
